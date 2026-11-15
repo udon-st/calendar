@@ -50,8 +50,10 @@
     padding: calc(env(safe-area-inset-top) + 24px) 12px 0;
     -webkit-user-select: none; user-select: none;
     touch-action: manipulation;
+    overflow-x: clip;
   }
   header, .weekdays, .grid { flex: none; }
+  .grid { touch-action: pan-y; will-change: transform; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   input, textarea { font: inherit; color: var(--fg); -webkit-user-select: text; user-select: text; }
 
@@ -1629,8 +1631,7 @@ function render() {
     }
 
     cell.onclick = () => {
-      selected = ds;
-      if (d.getMonth() !== viewMonth) { viewYear = d.getFullYear(); viewMonth = d.getMonth(); }
+      selected = ds; // 前後の月の薄い日付をタップしても、表示する月は変えない
       render();
     };
     grid.appendChild(cell);
@@ -3861,8 +3862,8 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(render, 150);
 });
 
-$("prevBtn").onclick = () => goMonth(-1);
-$("nextBtn").onclick = () => goMonth(1);
+$("prevBtn").onclick = () => slideMonth(-1);
+$("nextBtn").onclick = () => slideMonth(1);
 $("todayBtn").onclick = () => jumpTo(todayStr());
 $("addBtn").onclick = () => openEdit(null);
 
@@ -3921,18 +3922,59 @@ $("addBtn").onclick = () => openEdit(null);
   window.addEventListener("resize", () => { if (open) sheet.style.top = `${openTop()}px`; });
 })();
 
-// 左右スワイプで月移動
-let touchX = null, touchY = null;
+// 左右スワイプで月移動（指に合わせて動き、離すとスライドして入れ替わる）
+let sliding = false;
+function slideMonth(delta, fromX = 0) {
+  if (sliding) return;
+  sliding = true;
+  const grid = $("grid");
+  const w = grid.offsetWidth + 24;
+  const out = delta > 0 ? -w : w;
+  grid.style.transition = "transform .18s ease-in";
+  grid.style.transform = `translateX(${out}px)`;
+  setTimeout(() => {
+    goMonth(delta);
+    grid.style.transition = "none";
+    grid.style.transform = `translateX(${-out}px)`;
+    grid.offsetWidth; // 位置を確定させてから戻す
+    grid.style.transition = "transform .22s ease-out";
+    grid.style.transform = "translateX(0)";
+    setTimeout(() => { grid.style.transition = ""; grid.style.transform = ""; sliding = false; }, 230);
+  }, 180);
+}
+let touchX = null, touchY = null, dragging = false;
 $("grid").addEventListener("touchstart", (e) => {
-  touchX = e.touches[0].clientX; touchY = e.touches[0].clientY;
+  if (sliding) return;
+  touchX = e.touches[0].clientX; touchY = e.touches[0].clientY; dragging = false;
 }, { passive: true });
-$("grid").addEventListener("touchend", (e) => {
+$("grid").addEventListener("touchmove", (e) => {
+  if (touchX === null || sliding) return;
+  const dx = e.touches[0].clientX - touchX;
+  const dy = e.touches[0].clientY - touchY;
+  if (!dragging && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) dragging = true;
+  if (dragging) {
+    const g = $("grid");
+    g.style.transition = "none";
+    g.style.transform = `translateX(${dx}px)`;
+  }
+}, { passive: true });
+function touchEnd(e, cancel) {
   if (touchX === null) return;
   const dx = e.changedTouches[0].clientX - touchX;
-  const dy = e.changedTouches[0].clientY - touchY;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) goMonth(dx < 0 ? 1 : -1);
+  const g = $("grid");
   touchX = null;
-});
+  if (!dragging) return;
+  dragging = false;
+  if (!cancel && Math.abs(dx) > 50) {
+    slideMonth(dx < 0 ? 1 : -1);
+  } else {
+    g.style.transition = "transform .2s ease-out";
+    g.style.transform = "translateX(0)";
+    setTimeout(() => { g.style.transition = ""; g.style.transform = ""; }, 210);
+  }
+}
+$("grid").addEventListener("touchend", (e) => touchEnd(e, false));
+$("grid").addEventListener("touchcancel", (e) => touchEnd(e, true));
 
 // 初期表示
 jumpTo(todayStr());
@@ -3945,7 +3987,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => syncNow());
 
 // ===== 版数（sw.js の VERSION と同じ値にそろえる） =====
-const APP_VERSION = "v1.2";
+const APP_VERSION = "v1.4";
 $("versionNote").textContent = `現在の版：${APP_VERSION}`;
 
 // ===== オフライン対応と更新 =====
