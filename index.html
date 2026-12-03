@@ -3223,7 +3223,7 @@ function cBusy(date) {
       s = 0; en = 24 * 60;                                   // 終日の予定は、その日いっぱい予定あり
     } else {
       s = cMin(e.start);
-      en = e.end ? cMin(e.end) : s + 60;
+      en = e.end ? cMin(e.end) : 24 * 60;                  // 開始時刻だけの予定は、その日の終わりまで予定あり
       if (en <= s) en = 24 * 60;
     }
     // バイトは終わりの1時間後まで（日をまたいで続く途中の日は、そのまま）
@@ -3987,7 +3987,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => syncNow());
 
 // ===== 版数（sw.js の VERSION と同じ値にそろえる） =====
-const APP_VERSION = "v1.4";
+const APP_VERSION = "v1.5";
 $("versionNote").textContent = `現在の版：${APP_VERSION}`;
 
 // ===== オフライン対応と更新 =====
