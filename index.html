@@ -357,6 +357,7 @@
   .c-sl-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .c-sl-raw { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .c-part-row { margin-top: 6px; }
+  .c-piece-time { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 8px 10px; }
   .c-part-row span { display: block; font-size: 12px; color: var(--sub); margin-bottom: 4px; }
   .c-why { font-size: 12px; color: var(--sub); margin-top: 4px; word-break: break-word; }
   .c-why.warn { color: #a07000; }
@@ -3284,18 +3285,26 @@ function cEvalNew(date, sl) {
     });
   }
   free = free.filter(([a, c]) => c - a >= C_MIN_PART);
+  sl.pieces = [];
   if (!free.length) { sl.state = "ng"; return; }
   sl.state = "ok";
-  if (!hits.length) return; // 重なる予定がなければ、入れた時間のまま
-  sl.okText = free.map(([a, c]) => (c === to && (sl.open || sl.allDay) ? `${cFmt(a)}-` : `${cFmt(a)}-${cFmt(c)}`)).join(", ");
+  if (!hits.length) { sl.pieces = [{ text: cLabel(sl), state: "ok" }]; return; } // 重なる予定がなければ、入れた時間のまま
+  sl.pieces = free.map(([a, c]) => ({ text: c === to && (sl.open || sl.allDay) ? `${cFmt(a)}-` : `${cFmt(a)}-${cFmt(c)}`, state: "ok" }));
+  sl.okText = sl.pieces.map((x) => x.text).join(", ");
 }
 const cOkText = (sl) => sl.okText || cLabel(sl);
+// 自分が最初に出すとき、その時間帯から出す候補（○の分だけ）。「終日」は日付だけにする
+const cNewTexts = (sl) => (sl.state === "ng" ? [] : (sl.pieces || []).filter((x) => x.state === "ok").map((x) => (x.text === "終日" ? "" : x.text)));
 
 // 手で直した ○△× は、グループやパートを変えても残す（Bass/Perc. では △ は × として扱う）
 function cEvalKeep(date, sl) {
   cEval(date, sl);
   if (!sl.manual) return;
-  if (coord.mode === "new") { sl.state = sl.manual.state === "ng" ? "ng" : "ok"; return; }
+  if (coord.mode === "new") {
+    sl.state = sl.manual.state === "ng" ? "ng" : "ok";
+    if (sl.state === "ok" && !(sl.pieces || []).length) sl.pieces = [{ text: cLabel(sl), state: "ok" }];
+    return;
+  }
   sl.state = sl.manual.state === "part" && cPartNow() !== "chorus" ? "ng" : sl.manual.state;
   if (sl.state === "part") sl.partText = sl.manual.partText || sl.autoPart;
 }
@@ -3454,6 +3463,15 @@ function cRenderGrid() {
     const entry = coord.days.get(ds);
     if (entry) {
       for (const sl of entry.slots) {
+        if (coord.mode === "new" && sl.state !== "ng") {
+          for (const pc of sl.pieces || []) {
+            const b = document.createElement("span");
+            b.className = `cc-slot ${pc.state}`;
+            b.textContent = `${C_STATE_LABEL[pc.state]}${pc.text}`;
+            cell.appendChild(b);
+          }
+          continue;
+        }
         const b = document.createElement("span");
         b.className = `cc-slot ${sl.state}`;
         b.textContent = `${C_STATE_LABEL[sl.state]}${sl.state === "part" ? sl.partText : sl.state === "ok" ? cOkText(sl) : cLabel(sl)}`;
@@ -3489,7 +3507,7 @@ $("cNext").onclick = () => { const d = new Date(coord.view.y, coord.view.m + 1, 
 function cNavDates() {
   const all = [...coord.days.keys()].sort();
   if (coord.mode !== "new") return all;
-  return all.filter((d) => coord.days.get(d).slots.some((s) => s.state !== "ng"));
+  return all.filter((d) => coord.days.get(d).slots.some((s) => cNewTexts(s).length));
 }
 // 選んだ日の詳細：その日の自分の予定と、候補の時間帯（○△×・時間を直せる）
 function cRenderDay() {
@@ -3586,6 +3604,7 @@ function cRenderDay() {
   sec2.style.marginTop = "12px";
   sec2.textContent = "候補の時間";
   box.appendChild(sec2);
+  if (coord.mode === "new") { cRenderNewSlots(ds, entry, box); return; }
   for (const sl of entry.slots) {
     const wrap = document.createElement("div");
     wrap.className = "c-sl";
@@ -3650,6 +3669,61 @@ function cRenderDay() {
   }
 }
 
+// 自分が最初に出すときの候補：空いている時間ごとに縦に並べる（時間を直せる・○×を選べる）
+function cRenderNewSlots(ds, entry, box) {
+  const stateSeg = (cur, onPick) => {
+    const seg = document.createElement("div");
+    seg.className = "seg c-state";
+    for (const [k, label] of [["ok", "○ 出す"], ["ng", "× 出さない"]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.className = (cur === k ? "on " : "") + k;
+      b.onclick = () => onPick(k);
+      seg.appendChild(b);
+    }
+    return seg;
+  };
+  const whyOf = (sl) => {
+    const why = document.createElement("div");
+    why.className = "c-why";
+    why.textContent = sl.hits.length
+      ? "重なる予定：" + sl.hits.map((e) => `${e.title || "（無題）"} ${fmtTime(e)}${isWork(e) && e.end ? "（＋1時間）" : ""}`).join("、")
+      : "重なる予定はありません";
+    return why;
+  };
+  for (const sl of entry.slots) {
+    if (sl.state === "ng") {
+      // 空いている時間がない：入れた時間のまま、出すかどうかだけ選べる
+      const wrap = document.createElement("div");
+      wrap.className = "c-sl";
+      const raw = document.createElement("div");
+      raw.className = "c-sl-raw";
+      raw.textContent = cLabel(sl);
+      wrap.append(raw, stateSeg("ng", (k) => {
+        if (k !== "ok") return;
+        sl.state = "ok";
+        sl.pieces = [{ text: cLabel(sl), state: "ok" }];
+        sl.manual = { state: "ok" };
+        cRenderAll();
+      }), whyOf(sl));
+      box.appendChild(wrap);
+      continue;
+    }
+    (sl.pieces || []).forEach((pc, i) => {
+      const wrap = document.createElement("div");
+      wrap.className = "c-sl";
+      const inp = document.createElement("input");
+      inp.className = "field c-piece-time";
+      inp.value = pc.text;
+      inp.oninput = () => { pc.text = inp.value.trim(); cRenderGrid(); cRenderOutput(); };
+      wrap.append(inp, stateSeg(pc.state, (k) => { pc.state = k; cRenderAll(); }));
+      if (i === sl.pieces.length - 1) wrap.appendChild(whyOf(sl));
+      box.appendChild(wrap);
+    });
+  }
+}
+
 // ----- 送る文章 -----
 const cSlotText = (s, name) => s.raw + (s.state === "part" && s.partText ? ` (${name} ${s.partText})` : "");
 
@@ -3662,13 +3736,13 @@ function cBuildNew() {
   const out = [];
   let curM = "";
   for (const ds of [...coord.days.keys()].sort()) {
-    const kept = coord.days.get(ds).slots.filter((s) => s.state !== "ng");
-    if (!kept.length) continue;
+    const texts = coord.days.get(ds).slots.flatMap(cNewTexts);
+    if (!texts.length) continue;
     const d = parseYmd(ds);
     const mk = `${d.getFullYear()}-${d.getMonth()}`;
     if (mk !== curM) { out.push(`${d.getMonth() + 1}/`); curM = mk; }
     // 予定と重なった時間は削って、空いている時間を書く（例：「10-」→「10-12,15-」）。×などは付けない
-    const times = kept.map((s) => s.okText || s.raw).filter(Boolean).join(", ");
+    const times = texts.filter(Boolean).join(", ");
     out.push(times ? `${d.getDate()} ${times}` : `${d.getDate()}`);
   }
   return out.length ? out.join("\n") : "（参加できる日がありません）";
@@ -4020,7 +4094,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => syncNow());
 
 // ===== 版数（sw.js の VERSION と同じ値にそろえる） =====
-const APP_VERSION = "v1.6";
+const APP_VERSION = "v1.7";
 $("versionNote").textContent = `現在の版：${APP_VERSION}`;
 
 // ===== オフライン対応と更新 =====
