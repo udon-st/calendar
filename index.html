@@ -3110,7 +3110,7 @@ function cSlot(raw) {
   if (s === null) s = Math.max(0, e - C_DEFAULT_MIN);
   if (e === null) e = Math.min(24 * 60, s + C_DEFAULT_MIN);
   if (e <= s) e = s + 30;
-  return { raw: raw.trim(), s, e, state: "ok", partText: "", autoPart: "", hits: [], allday: [] };
+  return { raw: raw.trim(), s, e, open: !b, state: "ok", partText: "", autoPart: "", okText: "", hits: [], allday: [] };
 }
 // 終日の候補（日付だけの行）。文章では時間を書かない
 function cAllDaySlot() {
@@ -3235,6 +3235,7 @@ function cBusy(date) {
 
 // 1つの時間帯を判定する（○ 参加できる／△ 一部だけ（コーラスのみ）／× 参加できない）
 function cEval(date, sl) {
+  if (coord && coord.mode === "new") return cEvalNew(date, sl);
   const { list, allday } = cBusy(date);
   const hits = list.filter((b) => b.s < sl.e && sl.s < b.e);
   sl.hits = hits.map((b) => b.ev);
@@ -3265,10 +3266,36 @@ function cEval(date, sl) {
     sl.state = "ng";
   }
 }
+// 自分が最初に出すとき：「10-」はその日の終わりまでとして予定と重なる時間を削り、空いている部分を全部○で出す
+function cEvalNew(date, sl) {
+  const { list, allday } = cBusy(date);
+  const from = sl.s, to = sl.open ? 24 * 60 : sl.e;
+  const hits = list.filter((b) => b.s < to && from < b.e);
+  sl.hits = hits.map((b) => b.ev);
+  sl.allday = allday;
+  sl.partText = ""; sl.autoPart = ""; sl.okText = "";
+  let free = [[from, to]];
+  for (const b of hits) {
+    free = free.flatMap(([a, c]) => {
+      const r = [];
+      if (b.s > a) r.push([a, Math.min(c, b.s)]);
+      if (b.e < c) r.push([Math.max(a, b.e), c]);
+      return r.filter(([x, y]) => y > x);
+    });
+  }
+  free = free.filter(([a, c]) => c - a >= C_MIN_PART);
+  if (!free.length) { sl.state = "ng"; return; }
+  sl.state = "ok";
+  if (!hits.length) return; // 重なる予定がなければ、入れた時間のまま
+  sl.okText = free.map(([a, c]) => (c === to && (sl.open || sl.allDay) ? `${cFmt(a)}-` : `${cFmt(a)}-${cFmt(c)}`)).join(", ");
+}
+const cOkText = (sl) => sl.okText || cLabel(sl);
+
 // 手で直した ○△× は、グループやパートを変えても残す（Bass/Perc. では △ は × として扱う）
 function cEvalKeep(date, sl) {
   cEval(date, sl);
   if (!sl.manual) return;
+  if (coord.mode === "new") { sl.state = sl.manual.state === "ng" ? "ng" : "ok"; return; }
   sl.state = sl.manual.state === "part" && cPartNow() !== "chorus" ? "ng" : sl.manual.state;
   if (sl.state === "part") sl.partText = sl.manual.partText || sl.autoPart;
 }
@@ -3380,7 +3407,7 @@ $("cGenBtn").onclick = () => { if (cStartNew()) cStartView(); };
 function cStartView() {
   cEvalAll();
   const dates = [...coord.days.keys()].sort();
-  coord.sel = dates[0];
+  coord.sel = cNavDates()[0] || dates[0];
   const d = parseYmd(dates[0]);
   coord.view = { y: d.getFullYear(), m: d.getMonth() };
   $("cResult").hidden = false;
@@ -3429,7 +3456,7 @@ function cRenderGrid() {
       for (const sl of entry.slots) {
         const b = document.createElement("span");
         b.className = `cc-slot ${sl.state}`;
-        b.textContent = `${C_STATE_LABEL[sl.state]}${sl.state === "part" ? sl.partText : cLabel(sl)}`;
+        b.textContent = `${C_STATE_LABEL[sl.state]}${sl.state === "part" ? sl.partText : sl.state === "ok" ? cOkText(sl) : cLabel(sl)}`;
         cell.appendChild(b);
       }
     }
@@ -3458,13 +3485,19 @@ function cRenderGrid() {
 $("cPrev").onclick = () => { const d = new Date(coord.view.y, coord.view.m - 1, 1); coord.view = { y: d.getFullYear(), m: d.getMonth() }; cRenderGrid(); };
 $("cNext").onclick = () => { const d = new Date(coord.view.y, coord.view.m + 1, 1); coord.view = { y: d.getFullYear(), m: d.getMonth() }; cRenderGrid(); };
 
+// 前後の候補として移動する日（自分が最初に出すときは○の日だけ）
+function cNavDates() {
+  const all = [...coord.days.keys()].sort();
+  if (coord.mode !== "new") return all;
+  return all.filter((d) => coord.days.get(d).slots.some((s) => s.state !== "ng"));
+}
 // 選んだ日の詳細：その日の自分の予定と、候補の時間帯（○△×・時間を直せる）
 function cRenderDay() {
   const ds = coord.sel;
   const box = $("cDay");
   box.innerHTML = "";
   // 前後の候補の日へ移動できる見出し
-  const dates = [...coord.days.keys()].sort();
+  const dates = cNavDates();
   const prev = [...dates].reverse().find((d) => d < ds);
   const next = dates.find((d) => d > ds);
   const go = (d) => {
@@ -3560,11 +3593,11 @@ function cRenderDay() {
     head.className = "c-sl-head";
     const raw = document.createElement("span");
     raw.className = "c-sl-raw";
-    raw.textContent = cLabel(sl);
+    raw.textContent = coord.mode === "new" && sl.state === "ok" ? cOkText(sl) : cLabel(sl);
     const seg = document.createElement("div");
     seg.className = "seg c-state";
     const choices = coord.mode === "new"
-      ? [["ok", "○ 出す"], ["part", "△ 時間を変えて出す"], ["ng", "× 出さない"]]
+      ? [["ok", "○ 出す"], ["ng", "× 出さない"]]
       : part === "chorus"
         ? [["ok", "○ 参加できる"], ["part", "△ 一部だけ"], ["ng", "× できない"]]
         : [["ok", "○ 参加できる"], ["ng", "× できない"]];
@@ -3634,8 +3667,8 @@ function cBuildNew() {
     const d = parseYmd(ds);
     const mk = `${d.getFullYear()}-${d.getMonth()}`;
     if (mk !== curM) { out.push(`${d.getMonth() + 1}/`); curM = mk; }
-    // 一部だけ空いている時間は、その時間そのものを書く（例：「18-」→「19-」）。×などは付けない
-    const times = kept.map((s) => (s.state === "part" && s.partText ? s.partText : s.raw)).filter(Boolean).join(",");
+    // 予定と重なった時間は削って、空いている時間を書く（例：「10-」→「10-12,15-」）。×などは付けない
+    const times = kept.map((s) => s.okText || s.raw).filter(Boolean).join(", ");
     out.push(times ? `${d.getDate()} ${times}` : `${d.getDate()}`);
   }
   return out.length ? out.join("\n") : "（参加できる日がありません）";
@@ -3987,7 +4020,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => syncNow());
 
 // ===== 版数（sw.js の VERSION と同じ値にそろえる） =====
-const APP_VERSION = "v1.5";
+const APP_VERSION = "v1.6";
 $("versionNote").textContent = `現在の版：${APP_VERSION}`;
 
 // ===== オフライン対応と更新 =====
