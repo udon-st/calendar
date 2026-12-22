@@ -191,7 +191,13 @@ async function fetchData(token) {
   if (code === 404) throw new Error("同期先が見つかりません");
   if (code && code >= 400) throw new Error(`読み込みエラー（${code}）`);
   const data = JSON.parse(text);
-  return Array.isArray(data.events) ? data.events : [];
+  const events = Array.isArray(data.events) ? data.events : [];
+  // アプリで非表示（灰色）にしたカレンダーの予定は出さない
+  const cals = Array.isArray(data.calendars) ? data.calendars.filter((c) => c && !c.deleted) : [];
+  const hidden = new Set(cals.filter((c) => c.visible === false).map((c) => c.id));
+  const known = new Set(cals.map((c) => c.id));
+  const calOf = (e) => (e.cal && known.has(e.cal) ? e.cal : "main");
+  return events.filter((e) => !hidden.has(calOf(e)));
 }
 const fm = FileManager.local();
 const cachePath = fm.joinPath(fm.documentsDirectory(), CACHE_NAME);

@@ -438,6 +438,36 @@
   .shift-tag.delete { background: #f6d6d4; color: #8a2a25; }
   .teach-link { display: block; font-size: 13px; color: var(--sub); text-decoration: underline; padding: 12px 0 4px; text-align: left; }
 
+  /* カレンダーの切り替え（黒＝表示／灰＝非表示） */
+  .cal-bar { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 8px; flex: none; scrollbar-width: none; }
+  .cal-bar::-webkit-scrollbar { display: none; }
+  .cal-btn { flex: none; width: 50px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .cal-ico {
+    width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--fg); color: var(--bg); transition: background .15s, color .15s;
+  }
+  .cal-name { font-size: 10px; max-width: 50px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .cal-btn.off .cal-ico { background: var(--soft); color: #b5b5b5; }
+  .cal-btn.off .cal-name { color: #b5b5b5; }
+  .cal-btn.edit .cal-ico { background: none; color: var(--sub); border: 1.5px dashed var(--line); }
+  .cal-btn.edit .cal-name { color: var(--sub); }
+  /* 予定の入力：どのカレンダーに入れるか */
+  .cal-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+  .cal-chip {
+    display: flex; align-items: center; gap: 5px; padding: 6px 10px 6px 7px; border-radius: 999px;
+    border: 1px solid var(--line); font-size: 13px; color: var(--sub);
+  }
+  .cal-chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .ev-cal { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--sub); }
+  /* カレンダーの編集 */
+  .cal-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .cal-row .field { flex: 1; min-width: 0; margin: 0; }
+  .cal-row .cal-ico { flex: none; }
+  .cal-del { flex: none; font-size: 13px; color: #c0392b; padding: 8px 4px; }
+  .icon-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; padding: 10px 0 12px; border-bottom: 1px solid var(--line); }
+  .icon-grid button { display: grid; place-items: center; height: 36px; border-radius: 10px; color: var(--fg); }
+  .icon-grid button.on { background: var(--fg); color: var(--bg); }
+
   .loading { text-align: center; padding: 32px 0; color: var(--sub); font-size: 14px; }
   .spinner {
     width: 28px; height: 28px; margin: 0 auto 12px; border-radius: 50%;
@@ -461,6 +491,8 @@
     <button class="icon-btn" id="settingsBtn" aria-label="設定">⚙︎</button>
   </div>
 </header>
+
+<div class="cal-bar" id="calBar"></div>
 
 <div class="weekdays">
   <div>日</div><div>月</div><div>火</div><div>水</div><div>木</div><div>金</div><div>土</div>
@@ -535,6 +567,8 @@
       </div>
       <p class="note" id="repeatSummary"></p>
     </div>
+    <label>カレンダー</label>
+    <div class="cal-pick" id="fCals"></div>
     <label>色</label>
     <div class="colors" id="fColors"></div>
     <label>メモ</label>
@@ -546,6 +580,20 @@
     <div class="actions" style="margin-top:8px">
       <button class="btn" id="dupBtn">複製</button>
       <button class="btn" id="icsOneBtn">iPhoneのカレンダーに追加</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- カレンダーの追加・編集 -->
+<dialog id="calDlg">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h2>カレンダー</h2>
+      <button class="icon-btn" data-close aria-label="閉じる">✕</button>
+    </div>
+    <div id="calList"></div>
+    <div class="actions">
+      <button class="btn" id="calAddBtn">＋ カレンダーを追加</button>
     </div>
   </div>
 </dialog>
@@ -973,8 +1021,73 @@ function normRules(r) {
 }
 let rules = normRules(load(KEY_RULES, {}));
 
+// ===== カレンダー（TimeTreeのように複数持つ） =====
+// { id, name, icon, visible, deleted, updatedAt }。表示・非表示もほかの端末と同期する
+const KEY_CALS = "cal-calendars";
+const KEY_CAL_LAST = "cal-calendar-last"; // 新しい予定を入れるカレンダー（前回選んだもの）
+const CAL_ICONS = {
+  calendar: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  briefcase: '<rect x="3" y="7.5" width="18" height="12" rx="2.5"/><path d="M9 7.5V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5v2M3 12.5h18"/>',
+  music: '<path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  cup: '<path d="M4.5 9h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z"/><path d="M16.5 10.5h1.5a2.5 2.5 0 0 1 0 5h-1.8M8.5 3.5v2.5M12.5 3.5v2.5"/>',
+  flask: '<path d="M9.5 3h5M10.5 3v6L5 18.5A1.7 1.7 0 0 0 6.5 21h11a1.7 1.7 0 0 0 1.5-2.5L13.5 9V3"/><path d="M7.3 15h9.4"/>',
+  book: '<path d="M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5zM12 6.5v13"/>',
+  cap: '<path d="M2.5 9.5L12 5l9.5 4.5L12 14z"/><path d="M6.5 11.5v4.5c3 2.5 8 2.5 11 0v-4.5M21.5 9.5v5"/>',
+  pen: '<path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3"/>',
+  flag: '<path d="M5.5 21V4M5.5 4H18l-2.5 4.5L18 13H5.5"/>',
+  heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.5-3.5 3.3-5.5 6.5-5.5s6 2 6.5 5.5M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c2 .6 3.3 2.4 3.5 5.2"/>',
+  home: '<path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/>',
+  plane: '<path d="M21 15.5v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0v5l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/>',
+  dumbbell: '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>',
+  video: '<rect x="3" y="5.5" width="18" height="13" rx="3"/><path d="M10.5 9.5v5l4-2.5z"/>',
+  star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>'
+};
+function calIconSvg(name, size = 18) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${CAL_ICONS[name] || CAL_ICONS.calendar}</svg>`;
+}
+const DEFAULT_CALS = [
+  { id: "main", name: "マイカレンダー", icon: "calendar", visible: true, deleted: false, updatedAt: 0 },
+  { id: "job", name: "就活", icon: "briefcase", visible: true, deleted: false, updatedAt: 0 }
+];
+function normCal(c) {
+  return {
+    id: String(c.id), name: c.name || "カレンダー", icon: CAL_ICONS[c.icon] ? c.icon : "calendar",
+    visible: c.visible !== false, deleted: !!c.deleted, updatedAt: c.updatedAt || 0
+  };
+}
+function normCalendars(list) {
+  const arr = (Array.isArray(list) ? list : DEFAULT_CALS).filter((c) => c && c.id).map(normCal);
+  if (!arr.some((c) => c.id === "main")) arr.unshift(normCal(DEFAULT_CALS[0]));
+  const main = arr.find((c) => c.id === "main");
+  main.deleted = false; // マイカレンダーは消せない
+  return arr;
+}
+let calendars = normCalendars(load(KEY_CALS, null));
+const activeCals = () => calendars.filter((c) => !c.deleted);
+const calOf = (e) => e.cal || "main";
+function calById(id) {
+  return activeCals().find((c) => c.id === id) || calendars.find((c) => c.id === "main");
+}
+const calVisible = (id) => calById(id).visible;
+// 画面に出す予定（非表示のカレンダーの予定は出さない）
+const eventsOnVisible = (date) => eventsOn(date).filter((e) => calVisible(calOf(e)));
+// 2つの端末のカレンダーの一覧を、カレンダーごとに新しく変更したほうで統合する
+function mergeCalendars(local, remote) {
+  if (!Array.isArray(remote)) return normCalendars(local);
+  const map = new Map();
+  for (const c of normCalendars(remote)) map.set(c.id, c);
+  for (const c of normCalendars(local)) {
+    const r = map.get(c.id);
+    if (!r || c.updatedAt > r.updatedAt) map.set(c.id, c);
+  }
+  return normCalendars([...map.values()]);
+}
+const calSig = (list) => normCalendars(list).map((c) => [c.id, c.name, c.icon, c.visible, c.deleted, c.updatedAt]).sort((a, b) => a[0].localeCompare(b[0]));
+
 // 端末内に保存するだけ（同期はしない）
 function saveLocal() {
+  save(KEY_CALS, calendars);
   save(KEY_EVENTS, events);
   save(KEY_TOMBS, tombstones);
   save(KEY_RULES, rules);
@@ -1487,7 +1600,7 @@ function render() {
   // その月に必要な週だけ表示し、マスを画面いっぱいまで高くする
   const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
   const rows = Math.ceil((first.getDay() + daysInMonth) / 7);
-  const cellH = Math.max(52, Math.min(104, Math.floor((window.innerHeight - 320) / rows)));
+  const cellH = Math.max(52, Math.min(104, Math.floor((window.innerHeight - 370) / rows)));
   const avail = cellH - 25; // 日付の数字と余白の分を引いた、予定を並べられる高さ
 
   // 各日の予定を先に集めておく
@@ -1495,7 +1608,7 @@ function render() {
   for (let i = 0; i < rows * 7; i++) {
     const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
     const ds = ymd(d);
-    days.push({ d, ds, evs: eventsOn(ds) });
+    days.push({ d, ds, evs: eventsOnVisible(ds) });
   }
 
   // 日をまたぐ予定は、週ごとに同じ段（レーン）にそろえて、1本のバーとしてつなげる
@@ -1652,7 +1765,7 @@ function renderDay() {
   }
   const list = $("dayList");
   list.innerHTML = "";
-  const evs = eventsOn(selected);
+  const evs = eventsOnVisible(selected);
   if (evs.length === 0) {
     list.innerHTML = '<div class="empty">予定はありません</div>';
     return;
@@ -1672,6 +1785,13 @@ function renderDay() {
     const t = document.createElement("div");
     t.className = "ev-title";
     t.textContent = e.title || "（無題）";
+    // マイカレンダー以外の予定には、カレンダーのアイコンを付ける
+    if (calOf(e) !== "main") {
+      const ic = document.createElement("span");
+      ic.className = "ev-cal";
+      ic.innerHTML = calIconSvg(calById(calOf(e)).icon, 14);
+      t.prepend(ic);
+    }
     body.appendChild(t);
     if (e.repeat) {
       const r = document.createElement("div");
@@ -1795,6 +1915,8 @@ function openEdit(ev, opts = {}) {
   editingId = ev && !opts.duplicate ? (ev.seriesId || ev.id) : null;
   editingInstanceDate = ev && !opts.duplicate ? ev.date : null;
   editingColor = ev ? (ev.color || defaultColor()) : defaultColor();
+  editingCal = ev ? calById(calOf(ev)).id : calById(load(KEY_CAL_LAST, "main")).id;
+  renderCalPick();
   $("editTitle").textContent = opts.duplicate ? "予定を複製" : ev ? "予定を編集" : "予定を追加";
   $("fTitle").value = (ev && ev.title) || "";
   $("fDate").value = (ev && ev.date) || selected;
@@ -1814,6 +1936,120 @@ function openEdit(ev, opts = {}) {
   $("dupBtn").hidden = !editingId;
   if (!$("editDlg").open) $("editDlg").showModal();
 }
+
+// 予定を入れるカレンダーを選ぶ
+let editingCal = "main";
+function renderCalPick() {
+  const box = $("fCals");
+  box.innerHTML = "";
+  for (const c of activeCals()) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "cal-chip" + (c.id === editingCal ? " on" : "");
+    b.innerHTML = calIconSvg(c.icon, 15);
+    b.append(c.name);
+    b.onclick = () => { editingCal = c.id; renderCalPick(); };
+    box.appendChild(b);
+  }
+}
+
+// ===== カレンダーの切り替え（月の表示の上） =====
+function renderCalBar() {
+  const bar = $("calBar");
+  bar.innerHTML = "";
+  for (const c of activeCals()) {
+    const b = document.createElement("button");
+    b.className = "cal-btn" + (c.visible ? "" : " off");
+    b.setAttribute("aria-pressed", c.visible ? "true" : "false");
+    b.innerHTML = `<span class="cal-ico">${calIconSvg(c.icon)}</span><span class="cal-name"></span>`;
+    b.querySelector(".cal-name").textContent = c.name;
+    b.onclick = () => {
+      c.visible = !c.visible;
+      touch(c);
+      persist();
+      renderCalBar();
+      render();
+    };
+    bar.appendChild(b);
+  }
+  const ed = document.createElement("button");
+  ed.className = "cal-btn edit";
+  ed.innerHTML = `<span class="cal-ico">${calIconSvg("pen", 16)}</span><span class="cal-name">編集</span>`;
+  ed.onclick = openCalDlg;
+  bar.appendChild(ed);
+}
+
+// ===== カレンダーの追加・編集 =====
+let calIconOpen = null; // アイコンを選んでいるカレンダー
+function openCalDlg() {
+  calIconOpen = null;
+  renderCalList();
+  $("calDlg").showModal();
+}
+function calChanged(c) {
+  touch(c);
+  persist();
+  renderCalBar();
+  render();
+}
+function renderCalList() {
+  const box = $("calList");
+  box.innerHTML = "";
+  for (const c of activeCals()) {
+    const row = document.createElement("div");
+    row.className = "cal-row";
+    const ib = document.createElement("button");
+    ib.className = "cal-ico";
+    ib.setAttribute("aria-label", "アイコンを変える");
+    ib.innerHTML = calIconSvg(c.icon);
+    ib.onclick = () => { calIconOpen = calIconOpen === c.id ? null : c.id; renderCalList(); };
+    const name = document.createElement("input");
+    name.className = "field";
+    name.value = c.name;
+    name.onchange = () => { c.name = name.value.trim() || c.name; name.value = c.name; calChanged(c); };
+    row.append(ib, name);
+    if (c.id !== "main") {
+      const del = document.createElement("button");
+      del.className = "cal-del";
+      del.textContent = "削除";
+      del.onclick = () => {
+        const n = events.filter((e) => calOf(e) === c.id).length;
+        if (!confirm(`「${c.name}」を消しますか？` + (n ? `\n入っている予定${n}件は「${calById("main").name}」に移ります。` : ""))) return;
+        for (const e of events) if (calOf(e) === c.id) { e.cal = "main"; touch(e); }
+        c.deleted = true;
+        if (load(KEY_CAL_LAST, "main") === c.id) save(KEY_CAL_LAST, "main");
+        calChanged(c);
+        renderCalList();
+      };
+      row.appendChild(del);
+    }
+    box.appendChild(row);
+    if (calIconOpen === c.id) {
+      const grid = document.createElement("div");
+      grid.className = "icon-grid";
+      for (const k of Object.keys(CAL_ICONS)) {
+        const b = document.createElement("button");
+        b.className = k === c.icon ? "on" : "";
+        b.innerHTML = calIconSvg(k, 20);
+        b.onclick = () => { c.icon = k; calIconOpen = null; calChanged(c); renderCalList(); };
+        grid.appendChild(b);
+      }
+      box.appendChild(grid);
+    }
+  }
+}
+$("calAddBtn").onclick = () => {
+  const used = new Set(activeCals().map((c) => c.icon));
+  const icon = Object.keys(CAL_ICONS).find((k) => !used.has(k)) || "star";
+  const c = normCal({ id: uid(), name: "新しいカレンダー", icon, visible: true });
+  calendars.push(c);
+  calIconOpen = c.id;
+  calChanged(c);
+  renderCalList();
+  const inputs = $("calList").querySelectorAll(".cal-row .field");
+  const last = inputs[inputs.length - 1];
+  if (last) { last.focus(); last.select(); }
+};
 
 // 繰り返しの予定の変更・削除で、どの範囲にするか選んでもらう
 function askScope(title, note) {
@@ -1848,8 +2084,10 @@ $("saveBtn").onclick = async () => {
     start: $("fStart").value,
     end: $("fEnd").value,
     memo: $("fMemo").value.trim(),
-    color: editingColor
+    color: editingColor,
+    cal: editingCal
   };
+  save(KEY_CAL_LAST, editingCal);
   if (!data.date) { alert("日付を入れてください"); return; }
   // 終了日（日をまたがないなら開始日と同じ）
   data.endDate = $("fSpan").checked && $("fEndDate").value ? $("fEndDate").value : data.date;
@@ -1958,6 +2196,7 @@ $("dupBtn").onclick = () => {
     end: $("fEnd").value,
     memo: $("fMemo").value.trim(),
     color: editingColor,
+    cal: editingCal,
     endDate: $("fSpan").checked ? $("fEndDate").value : ""
   };
   openEdit(ev, { duplicate: true });
@@ -2737,7 +2976,7 @@ function normEvent(e) {
   return {
     id: e.id, date: e.date, start: e.start || "", end: e.end || "",
     title: e.title || "", memo: e.memo || "", color: e.color || DEFAULT_COLOR,
-    group: e.group || "", category: e.category || "other", updatedAt: e.updatedAt || 0,
+    group: e.group || "", category: e.category || "other", cal: e.cal || "main", updatedAt: e.updatedAt || 0,
     repeat: e.repeat ? {
       freq: e.repeat.freq, interval: e.repeat.interval || 1, endType: e.repeat.endType || "never",
       until: e.repeat.until || "", count: e.repeat.count || 0
@@ -2751,7 +2990,7 @@ function signature(data) {
   const tb = Object.keys(data.tombstones).sort().map((k) => [k, data.tombstones[k]]);
   const r = normRules(data.rules);
   const c = normColorPrefs(data.colors);
-  return JSON.stringify([ev, tb, r.text, r.shiftName, r.updatedAt, r.markName,
+  return JSON.stringify([ev, tb, calSig(data.calendars), r.text, r.shiftName, r.updatedAt, r.markName,
     Object.keys(r.parts).sort().map((k) => [k, r.parts[k]]), r.genTimes.weekday, r.genTimes.holiday, r.coordPart,
     Object.keys(c.categories).sort().map((k) => c.categories[k]), c.palette, c.updatedAt]);
 }
@@ -2784,7 +3023,7 @@ function mergeData(remote) {
   const mergedRules = (rules.updatedAt || 0) > (rr.updatedAt || 0) ? normRules(rules) : rr;
   const rc = normColorPrefs(remote.colors);
   const mergedColors = (colorPrefs.updatedAt || 0) > (rc.updatedAt || 0) ? normColorPrefs(colorPrefs) : rc;
-  return { events: merged, tombstones: tombs, rules: mergedRules, colors: mergedColors };
+  return { events: merged, tombstones: tombs, rules: mergedRules, colors: mergedColors, calendars: mergeCalendars(calendars, remote.calendars) };
 }
 
 async function syncNow() {
@@ -2803,7 +3042,7 @@ async function syncNow() {
       const res = await fetch(`${ghRepoUrl()}/contents/${DATA_PATH}`, {
         cache: "no-store", headers: ghHeaders(false)
       });
-      let remote = { events: [], tombstones: {}, rules: { text: "", updatedAt: 0 }, colors: null };
+      let remote = { events: [], tombstones: {}, rules: { text: "", updatedAt: 0 }, colors: null, calendars: null };
       let sha = null;
       if (res.status === 404) {
         // ファイルがまだない（初回）か、リポジトリ自体がないかを確かめる
@@ -2819,6 +3058,7 @@ async function syncNow() {
           events: Array.isArray(d.events) ? d.events.filter((e) => e && e.id) : [],
           tombstones: d.tombstones && typeof d.tombstones === "object" ? d.tombstones : {},
           colors: d.colors || null,
+          calendars: Array.isArray(d.calendars) ? d.calendars : null,
           rules: normRules(d.rules)
         };
       }
@@ -2826,14 +3066,17 @@ async function syncNow() {
       // 2. 統合して、端末側に反映する
       const merged = mergeData(remote);
       const mergedSig = signature(merged);
-      if (mergedSig !== signature({ events, tombstones, rules, colors: colorPrefs })) {
+      if (mergedSig !== signature({ events, tombstones, rules, colors: colorPrefs, calendars })) {
         events = merged.events;
+        calendars = merged.calendars;
         tombstones = merged.tombstones;
         const rulesChanged = merged.rules.text !== rules.text || merged.rules.shiftName !== rules.shiftName;
         rules = merged.rules;
         colorPrefs = merged.colors;
         saveLocal();
         if ($("settingsDlg").open && !openCat) renderColorSettings();
+        renderCalBar();
+        if ($("calDlg").open && !document.activeElement.closest("#calList")) renderCalList();
         render();
         // 設定画面を開いていて、入力中でなければルール欄も最新にする
         if (rulesChanged && document.activeElement !== $("sRules")) $("sRules").value = rules.text;
@@ -3926,7 +4169,7 @@ function renderSearch() {
     let n = 0;
     for (let i = 0; i < 30; i++) {
       const d = addDays(today, i);
-      for (const e of eventsOn(d)) {
+      for (const e of eventsOnVisible(d)) {
         const p = parseYmd(d);
         if (e.pos === "middle" || e.pos === "last") continue; // 日をまたぐ予定は開始日にだけ出す
         box.appendChild(qRow(`${p.getMonth() + 1}/${p.getDate()}（${WD[p.getDay()]}）\n${spanDays(e) ? "〜" + md(e.endDate) : (e.start || "終日")}`, e, () => goFromSearch(d)));
@@ -4084,6 +4327,7 @@ $("grid").addEventListener("touchend", (e) => touchEnd(e, false));
 $("grid").addEventListener("touchcancel", (e) => touchEnd(e, true));
 
 // 初期表示
+renderCalBar();
 jumpTo(todayStr());
 
 // 同期：起動時・アプリに戻ったとき・通信が戻ったとき
@@ -4094,7 +4338,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => syncNow());
 
 // ===== 版数（sw.js の VERSION と同じ値にそろえる） =====
-const APP_VERSION = "v1.7";
+const APP_VERSION = "v2.0";
 $("versionNote").textContent = `現在の版：${APP_VERSION}`;
 
 // ===== オフライン対応と更新 =====
