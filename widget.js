@@ -10,7 +10,7 @@
 const OWNER = "udon-st";          // GitHubのユーザー名
 const REPO = "calendar-data";     // 同期先のリポジトリ
 const FILE = "data.json";
-const APP_URL = "https://udon-st.github.io/calender/"; // ウィジェットを押したときに開く
+const APP_URL = "https://udon-st.github.io/calendar/"; // ウィジェットを押したときに開く
 const TOKEN_KEY = "calendar-sync-token";               // トークンの保存先（iPhoneのキーチェーン）
 const CACHE_NAME = "calendar-widget-cache.json";        // 通信できないとき用の控え
 const DAYS_AHEAD = 14;                                  // 何日先まで探すか
